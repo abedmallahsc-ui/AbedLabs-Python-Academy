@@ -35,6 +35,7 @@ function status(text) {
 function showGate(message = "") {
   show("activation-screen");
   hide("academy");
+  hide("logout-btn");
   $("activation-error").textContent = message;
   status("Activation required");
 }
