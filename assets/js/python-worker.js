@@ -71,14 +71,18 @@ self.addEventListener("message", async (event) => {
   const { code, input, mode, runId } = event.data;
   let output = "";
   const appendOutput = (text) => {
-    output += `${text}\n`.slice(0, OUTPUT_LIMIT - output.length);
+    const remaining = OUTPUT_LIMIT - output.length;
+    if (remaining > 0) output += String(text ?? "").slice(0, remaining);
   };
   const normalizedInput = String(input ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   let inputLines = normalizedInput === "" ? [] : normalizedInput.split("\n");
   if (inputLines.length > 1 && inputLines[inputLines.length - 1] === "") {
     inputLines = inputLines.slice(0, -1);
   }
-  let inputIndex = 0;
+  const inputBytes = new TextEncoder().encode(
+    inputLines.map((line) => `${line}\n`).join(""),
+  );
+  let inputOffset = 0;
 
   try {
     const pyodide = await getRuntime();
@@ -86,8 +90,14 @@ self.addEventListener("message", async (event) => {
     pyodide.setStdout({ batched: appendOutput });
     pyodide.setStderr({ batched: appendOutput });
     pyodide.setStdin({
-      stdin: () =>
-        inputIndex < inputLines.length ? inputLines[inputIndex++] : undefined,
+      read(buffer) {
+        if (inputOffset >= inputBytes.length) return 0;
+        const remaining = inputBytes.length - inputOffset;
+        const count = Math.min(buffer.length, remaining);
+        buffer.set(inputBytes.subarray(inputOffset, inputOffset + count));
+        inputOffset += count;
+        return count;
+      },
     });
     const globals = pyodide.runPython("dict(__name__='__main__')");
     try {

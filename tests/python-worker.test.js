@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import vm from "node:vm";
+import { TextDecoder, TextEncoder } from "node:util";
 
 const workerSource = await readFile(
   new URL("../assets/js/python-worker.js", import.meta.url),
@@ -13,6 +14,8 @@ function createWorker(runtime) {
   let runtimeLoads = 0;
   const messages = [];
   const context = {
+    TextEncoder,
+    TextDecoder,
     self: {
       addEventListener(type, handler) {
         assert.equal(type, "message");
@@ -44,14 +47,14 @@ function createWorker(runtime) {
 }
 
 test("Python worker captures output and passes input lines to stdin", async () => {
-  let stdin;
+  let read;
   const runtime = {
     setStdout({ batched }) {
       this.stdout = batched;
     },
     setStderr() {},
     setStdin(options) {
-      stdin = options.stdin;
+      read = options.read;
     },
     runPython() {
       return { destroy() {} };
@@ -59,10 +62,11 @@ test("Python worker captures output and passes input lines to stdin", async () =
     async runPythonAsync(code, { globals }) {
       assert.ok(globals);
       assert.equal(code, "print(input())");
-      assert.equal(stdin(), "héllo");
-      assert.equal(stdin(), "second");
-      assert.equal(stdin(), undefined);
-      this.stdout("héllo");
+      const buffer = new Uint8Array(20);
+      const count = read(buffer);
+      assert.equal(new TextDecoder().decode(buffer.subarray(0, count)), "héllo\nsecond\n");
+      assert.equal(read(buffer), 0);
+      this.stdout("héllo\n");
     },
   };
   const worker = createWorker(runtime);
@@ -74,28 +78,52 @@ test("Python worker captures output and passes input lines to stdin", async () =
   assert.equal(worker.messages[1].output, "héllo\n");
 });
 
-test("Python worker treats empty input as EOF and normalizes line endings", async () => {
-  let stdin;
+test("Python worker provides input as a continuous UTF-8 read stream", async () => {
+  let read;
   const runtime = {
     setStdout() {},
     setStderr() {},
-    setStdin(options) { stdin = options.stdin; },
+    setStdin(options) { read = options.read; },
+    runPython() { return { destroy() {} }; },
+    async runPythonAsync() { return { destroy() {} }; },
+  };
+
+  const worker = createWorker(runtime);
+  await worker.run({ code: 'print(input())', input: "héllo\nsecond", runId: 1 });
+  const buffer = new Uint8Array(20);
+  assert.equal(read(buffer), 14);
+  assert.equal(new TextDecoder().decode(buffer.subarray(0, 14)), "héllo\nsecond\n");
+  assert.equal(read(buffer), 0);
+
+  await worker.run({ code: 'print(input())', input: "", runId: 2 });
+  assert.equal(read(buffer), 0);
+});
+
+test("Python worker treats empty input as EOF and normalizes line endings", async () => {
+  let read;
+  const runtime = {
+    setStdout() {},
+    setStderr() {},
+    setStdin(options) { read = options.read; },
     runPython() { return { destroy() {} }; },
     async runPythonAsync() { return { destroy() {} }; },
   };
 
   const worker = createWorker(runtime);
   await worker.run({ code: "print(input())", input: "", runId: 1 });
-  assert.equal(stdin(), undefined);
+  assert.equal(read(new Uint8Array(20)), 0);
 
   await worker.run({ code: "print(input())", input: "first\r\nsecond\r\n", runId: 2 });
-  assert.equal(stdin(), "first");
-  assert.equal(stdin(), "second");
-  assert.equal(stdin(), undefined);
+  const buffer = new Uint8Array(20);
+  const count = read(buffer);
+  assert.equal(new TextDecoder().decode(buffer.subarray(0, count)), "first\nsecond\n");
+  assert.equal(read(buffer), 0);
 
   await worker.run({ code: "print(input())", input: "\n", runId: 3 });
-  assert.equal(stdin(), "");
-  assert.equal(stdin(), undefined);
+  const blankBuffer = new Uint8Array(20);
+  assert.equal(read(blankBuffer), 1);
+  assert.equal(new TextDecoder().decode(blankBuffer.subarray(0, 1)), "\n");
+  assert.equal(read(blankBuffer), 0);
 });
 
 test("Python worker reports execution errors with captured output", async () => {
