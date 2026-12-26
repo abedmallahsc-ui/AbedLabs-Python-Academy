@@ -73,9 +73,11 @@ self.addEventListener("message", async (event) => {
   const appendOutput = (text) => {
     output += `${text}\n`.slice(0, OUTPUT_LIMIT - output.length);
   };
-  const inputLines = String(input ?? "")
-    .replace(/\r\n/g, "\n")
-    .split("\n");
+  const normalizedInput = String(input ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  let inputLines = normalizedInput === "" ? [] : normalizedInput.split("\n");
+  if (inputLines.length > 1 && inputLines[inputLines.length - 1] === "") {
+    inputLines = inputLines.slice(0, -1);
+  }
   let inputIndex = 0;
 
   try {

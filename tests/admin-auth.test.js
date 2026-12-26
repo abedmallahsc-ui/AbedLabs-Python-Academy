@@ -156,16 +156,24 @@ test("license status changes return only safe license fields", async () => {
 });
 
 test("admin configuration publishes only the public Supabase settings", () => {
+  const originalAnonKey = process.env.SUPABASE_ANON_KEY;
+  process.env.SUPABASE_ANON_KEY = "sb_publishable_test-public-key";
   const res = response();
-  configHandler({ method: "GET" }, res);
 
-  assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body, {
-    supabaseUrl: "https://academy-test.supabase.co",
-    supabaseAnonKey: "test-anon-key",
-  });
-  assert.equal("SUPABASE_SERVICE_ROLE_KEY" in res.body, false);
-  assert.equal(res.headers["Cache-Control"], "no-store");
+  try {
+    configHandler({ method: "GET" }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, {
+      supabaseUrl: "https://academy-test.supabase.co",
+      supabaseAnonKey: "sb_publishable_test-public-key",
+    });
+    assert.equal("SUPABASE_SERVICE_ROLE_KEY" in res.body, false);
+    assert.equal(res.headers["Cache-Control"], "no-store");
+  } finally {
+    if (originalAnonKey === undefined) delete process.env.SUPABASE_ANON_KEY;
+    else process.env.SUPABASE_ANON_KEY = originalAnonKey;
+  }
 });
 
 test("admin configuration reports which Vercel settings are missing", () => {
@@ -186,6 +194,44 @@ test("admin configuration reports which Vercel settings are missing", () => {
   } finally {
     if (originalUrl === undefined) delete process.env.SUPABASE_URL;
     else process.env.SUPABASE_URL = originalUrl;
+    if (originalAnonKey === undefined) delete process.env.SUPABASE_ANON_KEY;
+    else process.env.SUPABASE_ANON_KEY = originalAnonKey;
+  }
+});
+
+test("admin configuration never publishes an invalid or secret key", () => {
+  const originalAnonKey = process.env.SUPABASE_ANON_KEY;
+  process.env.SUPABASE_ANON_KEY = "sb_secret_test-not-for-browser";
+
+  try {
+    const res = response();
+    configHandler({ method: "GET" }, res);
+
+    assert.equal(res.statusCode, 500);
+    assert.match(res.body.error, /must be the Supabase Publishable key/);
+    assert.equal(JSON.stringify(res.body).includes("sb_secret_test"), false);
+  } finally {
+    if (originalAnonKey === undefined) delete process.env.SUPABASE_ANON_KEY;
+    else process.env.SUPABASE_ANON_KEY = originalAnonKey;
+  }
+});
+
+test("admin configuration never publishes a legacy service-role key", () => {
+  const originalAnonKey = process.env.SUPABASE_ANON_KEY;
+  const payload = Buffer.from(
+    JSON.stringify({ role: "service_role" }),
+  ).toString("base64url");
+  process.env.SUPABASE_ANON_KEY = `header.${payload}.signature`;
+
+  try {
+    const res = response();
+    configHandler({ method: "GET" }, res);
+
+    assert.equal(res.statusCode, 500);
+    assert.match(res.body.error, /must be the Supabase Publishable key/);
+    assert.equal(JSON.stringify(res.body).includes("header."), false);
+    assert.equal(JSON.stringify(res.body).includes("signature"), false);
+  } finally {
     if (originalAnonKey === undefined) delete process.env.SUPABASE_ANON_KEY;
     else process.env.SUPABASE_ANON_KEY = originalAnonKey;
   }

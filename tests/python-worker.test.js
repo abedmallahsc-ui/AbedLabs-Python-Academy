@@ -74,6 +74,30 @@ test("Python worker captures output and passes input lines to stdin", async () =
   assert.equal(worker.messages[1].output, "héllo\n");
 });
 
+test("Python worker treats empty input as EOF and normalizes line endings", async () => {
+  let stdin;
+  const runtime = {
+    setStdout() {},
+    setStderr() {},
+    setStdin(options) { stdin = options.stdin; },
+    runPython() { return { destroy() {} }; },
+    async runPythonAsync() { return { destroy() {} }; },
+  };
+
+  const worker = createWorker(runtime);
+  await worker.run({ code: "print(input())", input: "", runId: 1 });
+  assert.equal(stdin(), undefined);
+
+  await worker.run({ code: "print(input())", input: "first\r\nsecond\r\n", runId: 2 });
+  assert.equal(stdin(), "first");
+  assert.equal(stdin(), "second");
+  assert.equal(stdin(), undefined);
+
+  await worker.run({ code: "print(input())", input: "\n", runId: 3 });
+  assert.equal(stdin(), "");
+  assert.equal(stdin(), undefined);
+});
+
 test("Python worker reports execution errors with captured output", async () => {
   const runtime = {
     setStdout({ batched }) {

@@ -512,6 +512,15 @@ function ensurePythonWorker() {
         trace.error = event.data.error;
       }
       trace.extraOutput = event.data.output;
+      const suppliedInput = String(target.dataset.sourceInput || "")
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n");
+      trace.inputLines = suppliedInput === ""
+        ? []
+        : suppliedInput.split("\n").reduce((lines, line, index, all) => {
+            if (!(index === all.length - 1 && line === "")) lines.push(line);
+            return lines;
+          }, []);
       target.innerHTML = renderCodeExplanation(
         target.dataset.sourceCode,
         trace,
@@ -561,6 +570,7 @@ function startPythonTask(code, mode, target = null, button = null) {
   pythonRunning = true;
   if (mode === "explain") {
     target.dataset.sourceCode = code;
+    target.dataset.sourceInput = $("program-input").value;
     button.disabled = true;
     button.textContent = "Explaining code…";
   } else {

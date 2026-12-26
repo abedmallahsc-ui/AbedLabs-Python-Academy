@@ -84,10 +84,14 @@ function describeLine(sourceLine) {
     return "Assertion: checks whether this expression is true. It produces no output when true and raises AssertionError when false.";
   }
   if (/^print\s*\(/.test(line)) {
-    return "Print: Python evaluates the arguments from left to right and writes their displayed values to the output. The exact output for this line is shown below.";
+    return "Print: Python evaluates each argument from left to right, converts the values to display text, separates multiple arguments with a space by default, adds a newline, and writes the result to standard output. The exact output for this line is shown below.";
+  }
+  if (/=\s*(int|float|bool|str)\s*\(\s*input\s*\(/.test(line)) {
+    const conversion = line.match(/=\s*(int|float|bool|str)\s*\(/)?.[1];
+    return `Input and conversion: Python first waits for the next supplied line and reads it as text. It then passes that text to ${conversion}(...), which converts it to the requested type; if the text is invalid, the conversion raises an error such as ValueError instead of continuing. Finally, it stores the converted value in the variable on the left.`;
   }
   if (/^input\s*\(/.test(line) || /=\s*input\s*\(/.test(line)) {
-    return "Input: waits for the next supplied input line. If assigned to a variable, that variable receives the entered text as a string.";
+    return "Input: Python waits for the next supplied input line, removes the line-ending character, returns the text as a Python str, and then continues. If the program asks for input when no line remains, Python raises EOFError. The variable assignment, if present, stores this string unchanged; input does not automatically become an integer or floating-point number.";
   }
   const assignment = line.match(
     /^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[[^\]]+\])*)\s*(\+=|-=|\*=|\/=|\/\/=|%=|\*\*=|=)(?!=)\s*(.*)$/,
@@ -136,7 +140,7 @@ export function renderCodeExplanation(code, trace = {}) {
           ? '<span class="explanation-output">This print line did not produce output before the error stopped the program.</span>'
           : "";
 
-      return `<li><code>${escapeHtml(sourceLine || " ")}</code><span><strong>Line ${lineNumber}:</strong> ${escapeHtml(describeLine(sourceLine))}${output}</span></li>`;
+      return `<li><code>${escapeHtml(sourceLine || " ")}</code><span><strong>Line ${lineNumber}:</strong> <em>Step ${lineNumber}.</em> ${escapeHtml(describeLine(sourceLine))}${output}</span></li>`;
     })
     .join("");
 
@@ -149,6 +153,12 @@ export function renderCodeExplanation(code, trace = {}) {
   const extraOutput = trace.extraOutput
     ? `<section class="explanation-summary"><h4>Additional output</h4><pre>${escapeHtml(trace.extraOutput)}</pre></section>`
     : "";
+  const inputLines = Array.isArray(trace.inputLines) ? trace.inputLines : [];
+  const inputSummary = trace.inputLines
+    ? inputLines.length
+      ? `<section class="explanation-summary"><h4>Supplied input lines</h4><ol>${inputLines.map((line) => `<li><code>${escapeHtml(line || "(blank line)")}</code></li>`).join("")}</ol><p>Each input() call takes the next listed line in order. A call after the last line means end of input.</p></section>`
+      : '<section class="explanation-summary"><h4>Supplied input lines</h4><p>No input lines were supplied. An input() call would therefore reach end of input and raise EOFError unless the program handles it.</p></section>'
+    : "";
   const truncatedNote = trace.truncated
     ? '<p class="explanation-truncated">Output tracing stopped after reaching its safety limit.</p>'
     : "";
@@ -156,5 +166,13 @@ export function renderCodeExplanation(code, trace = {}) {
     ? `<p class="explanation-error"><strong>Execution stopped with an error:</strong> ${escapeHtml(trace.error)}. Lines after the error were not completed.</p>`
     : "";
 
-  return `${outputSummary}${extraOutput}${truncatedNote}${errorSummary}<h4>What happens, line by line</h4><ol class="code-explanation">${details}</ol>`;
+  const errorHint = trace.error?.includes("AttributeError")
+    ? '<p class="explanation-error"><strong>AttributeError means:</strong> the code tried to use an attribute or method that the current value does not provide. Check whether the value has the expected type, whether it was overwritten or left as None, and whether the attribute name is spelled correctly.</p>'
+    : trace.error?.includes("EOFError")
+      ? '<p class="explanation-error"><strong>EOFError means:</strong> input() was called after all supplied lines were consumed. Add enough lines, including blank lines where required, or handle EOFError.</p>'
+      : trace.error?.includes("ValueError")
+        ? '<p class="explanation-error"><strong>ValueError means:</strong> a conversion or operation received text or a value in the wrong form. Check the input line and validate it before int(...), float(...), or the failing operation.</p>'
+        : "";
+
+  return `${outputSummary}${extraOutput}${inputSummary}${truncatedNote}${errorSummary}${errorHint}<h4>What happens, line by line</h4><ol class="code-explanation">${details}</ol>`;
 }

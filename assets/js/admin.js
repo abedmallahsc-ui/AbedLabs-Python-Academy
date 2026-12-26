@@ -290,6 +290,14 @@ async function initialize() {
         "Admin sign-in configuration is incomplete. Check SUPABASE_URL and SUPABASE_ANON_KEY in Vercel, then redeploy.",
       );
     }
+    if (
+      !configResponse.supabaseAnonKey.startsWith("sb_publishable_") &&
+      !configResponse.supabaseAnonKey.startsWith("eyJ")
+    ) {
+      throw new Error(
+        "SUPABASE_ANON_KEY must be the Supabase Publishable key or legacy anon/public key. Do not use a secret or service_role key.",
+      );
+    }
     config = configResponse;
     $("sign-in").disabled = false;
     $("sign-in").textContent = "Sign in";
